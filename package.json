@@ -1,0 +1,58 @@
+{
+  "name": "ucwallet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ultimate Crypto Wallet - A fully static, client-side-only crypto wallet manager",
+  "author": "dr-ankurcodes",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest",
+    "test:run": "vitest run"
+  },
+  "dependencies": {
+    "@bitcoinerlab/secp256k1": "^1.2.0",
+    "@noble/ed25519": "^2.0.0",
+    "@noble/hashes": "^1.5.0",
+    "@radix-ui/react-dialog": "^1.1.15",
+    "@scure/base": "^2.0.0",
+    "@scure/bip32": "^1.6.0",
+    "@scure/bip39": "^1.5.0",
+    "@solana/web3.js": "^1.95.0",
+
+    "bitcoinjs-lib": "^6.1.6",
+    "bs58": "^5.0.0",
+    "class-variance-authority": "^0.7.0",
+    "clsx": "^2.1.1",
+    "ecpair": "^3.0.1",
+    "ed25519-hd-key": "^1.2.0",
+    "ethers": "^6.13.0",
+    "lucide-react": "^0.487.0",
+    "next": "16.2.4",
+    "qrcode": "^1.5.4",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "tailwind-merge": "^2.5.0",
+    "zustand": "^5.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.0.0",
+    "@types/node": "^20",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^4.3.0",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.4",
+    "jsdom": "^26.0.0",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "vitest": "^3.0.0"
+  }
+}

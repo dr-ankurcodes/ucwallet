@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <circle cx="32" cy="32" r="32" fill="url(#solana-gradient)"/>
+  <defs>
+    <linearGradient id="solana-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#00FFA3"/>
+      <stop offset="50%" style="stop-color:#03E1FF"/>
+      <stop offset="100%" style="stop-color:#DC1FFF"/>
+    </linearGradient>
+  </defs>
+  <path fill="#fff" d="M19.5 41.5c.3-.3.7-.5 1.1-.5h31.7c.7 0 1.1.8.6 1.4l-6.3 6.3c-.3.3-.7.5-1.1.5H13.8c-.7 0-1.1-.8-.6-1.4l6.3-6.3z"/>
+  <path fill="#fff" fill-opacity="0.9" d="M19.5 15.6c.3-.3.7-.5 1.1-.5h31.7c.7 0 1.1.8.6 1.4l-6.3 6.3c-.3.3-.7.5-1.1.5H13.8c-.7 0-1.1-.8-.6-1.4l6.3-6.3z"/>
+  <path fill="#fff" fill-opacity="0.8" d="M46.6 28.4c-.3-.3-.7-.5-1.1-.5H13.8c-.7 0-1.1.8-.6 1.4l6.3 6.3c.3.3.7.5 1.1.5h31.7c.7 0 1.1-.8.6-1.4l-6.3-6.3z"/>
+</svg>

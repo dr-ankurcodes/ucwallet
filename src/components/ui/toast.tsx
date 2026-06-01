@@ -47,11 +47,11 @@ function ToastContainer() {
   if (!context) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 sm:w-80 z-50 flex flex-col gap-2">
       {context.toasts.map((toast) => (
         <div
           key={toast.id}
-          className="rounded-lg border p-4 shadow-lg animate-toast-in"
+          className="w-full rounded-lg border p-4 shadow-lg animate-toast-in overflow-hidden"
           style={{
             backgroundColor: 'var(--bg-secondary)',
             borderColor: toast.type === "error"
@@ -62,8 +62,8 @@ function ToastContainer() {
           }}
         >
           <div className="flex items-start gap-3">
-            <div className="flex-1">
-              <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{toast.title}</p>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium break-words" style={{ color: 'var(--text-primary)' }}>{toast.title}</p>
               {toast.description && (
                 <p className="text-sm break-words line-clamp-3" style={{ color: 'var(--text-secondary)' }}>
                   {toast.description.length > 150

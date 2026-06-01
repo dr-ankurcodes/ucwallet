@@ -24,9 +24,17 @@ export function truncateAddress(address: string, start: number = 6, end: number 
 }
 
 /**
- * Format crypto balance
+ * Format crypto balance.
+ *
+ * @param balance   Raw balance string or number.
+ * @param decimals  Full precision for the coin (e.g. 18 for ETH). Used as the
+ *                  upper bound for fractional digits when maxDisplay is not set.
+ * @param maxDisplay Optional cap on displayed decimal places. Pass a small value
+ *                  (e.g. 6) for compact UI contexts like account cards where the
+ *                  full precision would overflow the layout. The underlying value
+ *                  is never altered — only the visual representation is trimmed.
  */
-export function formatBalance(balance: string | number, decimals: number = 8): string {
+export function formatBalance(balance: string | number, decimals: number = 8, maxDisplay?: number): string {
   const num = typeof balance === 'string' ? parseFloat(balance) : balance;
 
   if (isNaN(num)) return '0';
@@ -36,9 +44,11 @@ export function formatBalance(balance: string | number, decimals: number = 8): s
     return num.toExponential(4);
   }
 
+  const maxFrac = maxDisplay !== undefined ? Math.min(maxDisplay, decimals) : decimals;
+
   return num.toLocaleString(undefined, {
     minimumFractionDigits: 0,
-    maximumFractionDigits: decimals,
+    maximumFractionDigits: maxFrac,
   });
 }
 
@@ -228,6 +238,25 @@ export function timeAgo(timestamp: number): string {
 }
 
 /**
+ * Derive transaction direction relative to an account address.
+ * Returns 'sent' if the account is the sender, 'received' if the recipient,
+ * or 'self' if both from and to match (e.g. consolidation tx).
+ */
+export function deriveTransactionDirection(
+  tx: { from: string; to: string },
+  accountAddress: string
+): 'sent' | 'received' | 'self' {
+  const addr = accountAddress.toLowerCase();
+  const from = (tx.from || '').toLowerCase();
+  const to = (tx.to || '').toLowerCase();
+  const isSender = from === addr;
+  const isRecipient = to === addr;
+  if (isSender && isRecipient) return 'self';
+  if (isSender) return 'sent';
+  return 'received';
+}
+
+/**
  * Extract a concise, user-friendly error message from potentially complex error objects.
  * Handles JSON error strings, RPC error responses, and long stack traces.
  */
@@ -278,7 +307,9 @@ export function getConciseError(error: unknown, maxLength: number = 120): string
   message = message
     .replace(/^Error:\s*/i, '')
     .replace(/^call revert exception;\s*/i, '')
-    .replace(/ \(.*?\)$/, '') // Remove last parenthetical technical details
+    // Only strip trailing parentheticals that look like technical noise (contain '=' or ',' or
+    // are longer than 60 chars). Short, readable ones like "(including gas)" are intentional.
+    .replace(/ \(([^)]{60,}|[^)]*[=,][^)]*)\)$/, '')
     .trimEnd();
 
   // If still too long, truncate with ellipsis

@@ -10,9 +10,9 @@ import { useToast } from "@/components/ui/toast";
 import { useWalletStore } from "@/store/wallet";
 import type { Account } from "@/types";
 import { COIN_CONFIGS } from "@/constants";
-import { Copy, QrCode, Send, ExternalLink, Eye, EyeOff, Key, AlertTriangle, X, Loader2 } from "lucide-react";
-import Image from "next/image";
+import { Copy, QrCode, Send, ExternalLink, Eye, EyeOff, Key, AlertTriangle, X, Loader2, History } from "lucide-react";
 import Link from "next/link";
+import { CoinIcon } from "@/components/wallet/coin-icon";
 
 interface AccountCardProps {
   account: Account;
@@ -92,29 +92,21 @@ export function AccountCard({ account, network }: AccountCardProps) {
       <Card className="card-interactive">
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="relative h-10 w-10">
-                <Image
-                  src={coinConfig.icon}
-                  alt={account.coinType}
-                  fill
-                  className={`object-contain ${account.coinType === 'IOTA' ? 'iota-icon' : ''}`}
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                  }}
-                />
+            <div className="flex items-center gap-3 flex-1 min-w-0">
+              <div className="relative h-10 w-10 shrink-0">
+                <CoinIcon coinType={account.coinType} />
               </div>
-              <div>
-                <CardTitle className="text-base" style={{ color: 'var(--text-primary)' }}>{account.alias}</CardTitle>
+              <div className="min-w-0">
+                <CardTitle className="text-base truncate" style={{ color: 'var(--text-primary)' }}>{account.alias}</CardTitle>
                 <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
                   {account.coinType}
                 </p>
               </div>
             </div>
-            <div className="text-right">
+            <div className="text-right shrink-0">
               <p className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {account.balance
-                  ? formatBalance(account.balance, coinConfig.decimals)
+                  ? formatBalance(account.balance, coinConfig.decimals, 6)
                   : "0"}{" "}
                 {account.coinType}
               </p>
@@ -141,39 +133,53 @@ export function AccountCard({ account, network }: AccountCardProps) {
               <Copy className="h-4 w-4" />
             </Button>
           </div>
-          <div className="flex gap-2">
-            <Link href={`/send?account=${account.id}`} className="flex-1">
-              <Button variant="outline" size="sm" className="w-full">
-                <Send className="h-3 w-3 mr-1" />
-                Send
-              </Button>
-            </Link>
-            <Link href={`/receive?account=${account.id}`} className="flex-1">
-              <Button variant="outline" size="sm" className="w-full">
-                <QrCode className="h-3 w-3 mr-1" />
-                Receive
-              </Button>
-            </Link>
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex-1"
-              onClick={() => setShowPrivateKeyModal(true)}
-            >
-              <Key className="h-3 w-3 mr-1" />
-              Key
-            </Button>
-            <a
-              href={explorerUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex-1"
-            >
-              <Button variant="outline" size="sm" className="w-full">
-                <ExternalLink className="h-3 w-3 mr-1" />
-                View
-              </Button>
-            </a>
+          <div className="space-y-2">
+            {/* Row 1: primary transaction actions */}
+            <div className="flex gap-2">
+              <Link href={`/send?account=${account.id}`} className="flex-1">
+                <Button variant="outline" size="sm" className="w-full">
+                  <Send className="h-3 w-3 mr-1" />
+                  Send
+                </Button>
+              </Link>
+              <Link href={`/receive?account=${account.id}`} className="flex-1">
+                <Button variant="outline" size="sm" className="w-full">
+                  <QrCode className="h-3 w-3 mr-1" />
+                  Receive
+                </Button>
+              </Link>
+              <Link href={`/history?account=${account.id}`} className="flex-1">
+                <Button variant="outline" size="sm" className="w-full">
+                  <History className="h-3 w-3 mr-1" />
+                  History
+                </Button>
+              </Link>
+            </div>
+            {/* Row 2: utility actions — equal width via flex-1 wrappers */}
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => setShowPrivateKeyModal(true)}
+                >
+                  <Key className="h-3 w-3 mr-1" />
+                  Key
+                </Button>
+              </div>
+              <a
+                href={explorerUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1"
+              >
+                <Button variant="outline" size="sm" className="w-full">
+                  <ExternalLink className="h-3 w-3 mr-1" />
+                  Explorer
+                </Button>
+              </a>
+            </div>
           </div>
         </CardContent>
       </Card>

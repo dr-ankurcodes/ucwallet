@@ -36,6 +36,7 @@ function SettingsContent() {
   const {
     activeProfile,
     updateSettings,
+    refreshBalances,
     updateProfileName,
     vault,
     deleteWallet,
@@ -100,6 +101,9 @@ function SettingsContent() {
 
   const handleCurrencyChange = (currency: string) => {
     updateSettings({ currency: currency as "USD" | "EUR" | "GBP" | "JPY" | "INR" });
+    // Fix (f): immediately re-fetch balances in the new currency so the
+    // displayed fiat values update at the same time as the symbol changes.
+    void refreshBalances();
     toast.success("Currency updated");
   };
 
@@ -489,7 +493,7 @@ function SettingsContent() {
               <CardTitle>About</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-sm" style={{ color: 'var(--text-muted)' }}>
-              <p>UCWallet v1.0.0</p>
+              <p>UCWallet v2.0.0</p>
               <p>Open source crypto wallet</p>
               <a
                 href="https://github.com/dr-ankurcodes/ucwallet"

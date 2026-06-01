@@ -1,6 +1,12 @@
+<p align="center">
+  <img src="public/icons/wallet-logo.svg" width="80" alt="UCWallet Logo" />
+</p>
+
 # UCWallet - Ultimate Crypto Wallet
 
 A fully static, client-side-only crypto wallet manager. Secure, open-source, and self-hostable.
+
+![Version](https://img.shields.io/badge/version-2.0.0-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Deploy](https://img.shields.io/badge/deployed-vercel-black)
 
 ## Why UCWallet?
 
@@ -18,8 +24,19 @@ Visit [https://ucwallet.vercel.app](https://ucwallet.vercel.app) to try it out.
 - Create new wallets with 12 or 24-word BIP-39 mnemonics
 - Import existing wallets from seed phrase or backup file
 - Multi-currency support: Bitcoin, Ethereum, Solana, IOTA
-- Real-time balance fetching with auto-refresh
+- Real-time balance fetching with auto-refresh (every 30 seconds)
+- Per-account fiat value display on each account card
+- Total portfolio value shown in the header profile button for quick reference when switching profiles
+- Per-coin portfolio breakdown in the dashboard — BTC, ETH, SOL, IOTA subtotals displayed alongside the grand total in the portfolio card
+- Coin filter tab persists across navigation — selected coin (BTC / ETH / SOL / IOTA / All) is remembered when returning to the dashboard from other pages
 - Send transactions (mainnet/testnet)
+- Client-side pre-flight fee check for all coins — prevents on-chain failures with clear error messages before broadcasting
+- Send-all (Max) with automatic fee deduction — full balance sent minus network fee, computed at send time
+- Inline send validation with normal / warning / error / send-all states for all coins
+- Self-send warning when the recipient is your own sending address
+- Live fiat value preview as you type a send amount
+- Own-account hint when the recipient address belongs to one of your wallets
+- Batch send / sweep — consolidate balances from multiple accounts of the same coin to a single destination in one operation, with per-row Max and a Max All button to set all selected accounts to their full balance at once
 - QR code generation for receiving
 - Transaction history viewing
 - Dark/Light theme support
@@ -115,7 +132,7 @@ The static output will be in the `out` directory.
 - **Framework**: Next.js 16+ (App Router, static export)
 - **Language**: TypeScript (strict mode)
 - **Styling**: Tailwind CSS v4
-- **Crypto**: @scure/bip39, @scure/bip32, @noble/ed25519, @noble/hashes, ethers.js, @solana/web3.js, bitcoinjs-lib
+- **Crypto**: @scure/bip39, @scure/bip32, @noble/ed25519, @noble/hashes, ethers.js, @solana/web3.js, bitcoinjs-lib, @iota/iota-sdk
 - **Encryption**: Web Crypto API (AES-256-GCM, PBKDF2 with 600,000 iterations)
 - **State**: Zustand
 - **Testing**: Vitest
@@ -124,9 +141,10 @@ The static output will be in the `out` directory.
 
 - [ ] More cryptocurrencies (LTC, DOGE, XRP, etc.)
 - [ ] Hardware wallet support (Ledger, Trezor)
-- [ ] Transaction memos/labels
+- [x] Transaction memos/labels
 - [ ] Address book/contacts
 - [x] Multi-wallet profile switching
+- [x] Batch send / sweep accounts
 - [ ] Biometric unlock
 - [ ] Multi-signature support
 - [ ] NFT support (ERC-721, ERC-1155)

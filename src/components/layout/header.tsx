@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { cn } from "@/lib/utils";
+import { cn, formatFiat } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useWalletStore, hasActiveSession, restoreWalletSession } from "@/store/wallet";
 import { getWalletMetadataList } from "@/lib/storage/store";
@@ -132,6 +132,14 @@ export function Header() {
   const otherProfiles = profiles.filter(p => p.id !== activeProfile?.id);
   const otherWallets = wallets.filter(w => w.id !== walletId);
 
+  // Total portfolio value across all visible accounts in the active profile
+  const totalPortfolioValue = activeProfile
+    ? activeProfile.accounts
+        .filter(a => !a.hidden)
+        .reduce((sum, a) => sum + (a.usdValue || 0), 0)
+    : 0;
+  const portfolioCurrency = activeProfile?.settings.currency || 'USD';
+
   return (
     <header
       className={`sticky top-0 z-40 w-full ${isScrolled ? 'header-scrolled' : ''}`}
@@ -231,10 +239,15 @@ export function Header() {
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  <div className="w-2 h-2 rounded-full bg-blue-500" />
-                  <span>{activeProfile.name}</span>
+                  <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
+                  <div className="flex flex-col items-start">
+                    <span className="leading-tight">{activeProfile.name}</span>
+                    <span className="text-xs leading-tight font-normal" style={{ color: 'var(--text-muted)' }}>
+                      {formatFiat(totalPortfolioValue, portfolioCurrency)}
+                    </span>
+                  </div>
                   {otherProfiles.length > 0 && (
-                    <ChevronDown className="h-3 w-3" />
+                    <ChevronDown className="h-3 w-3 shrink-0" />
                   )}
                 </button>
 
@@ -355,9 +368,14 @@ export function Header() {
                   color: 'var(--text-primary)',
                 }}
               >
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-blue-500" />
-                  {activeProfile.name}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-blue-500" />
+                    {activeProfile.name}
+                  </div>
+                  <span className="text-xs font-normal" style={{ color: 'var(--text-muted)' }}>
+                    {formatFiat(totalPortfolioValue, portfolioCurrency)}
+                  </span>
                 </div>
                 {otherProfiles.length > 0 && (
                   <div className="mt-2 pt-2 space-y-1" style={{ borderTop: '1px solid var(--border-color)' }}>

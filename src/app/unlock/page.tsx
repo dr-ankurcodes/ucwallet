@@ -52,6 +52,7 @@ function UnlockContent() {
   const [wallets, setWallets] = useState<WalletMetadata[]>([]);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [isAutoUnlocking, setIsAutoUnlocking] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Refs for Enter key navigation
   const fileWalletNameRef = useRef<HTMLInputElement>(null);
@@ -154,13 +155,6 @@ function UnlockContent() {
       return;
     }
 
-    // Check for duplicate mnemonic using hash
-    const mnemonicHash = await generateMnemonicHash(trimmedMnemonic);
-    if (isMnemonicHashDuplicate(mnemonicHash)) {
-      toast.error("Wallet already exists", "A wallet with this seed phrase has already been imported");
-      return;
-    }
-
     if (!isPasswordStrong(newPassword)) {
       toast.error("Password too weak", "Use at least 8 characters with uppercase, lowercase, and numbers");
       return;
@@ -171,9 +165,21 @@ function UnlockContent() {
       return;
     }
 
-    const success = await createWallet(trimmedMnemonic, newPassword, finalWalletName || undefined);
-    if (success) {
-      router.push("/dashboard");
+    setIsSubmitting(true);
+    try {
+      // Check for duplicate mnemonic using hash
+      const mnemonicHash = await generateMnemonicHash(trimmedMnemonic);
+      if (isMnemonicHashDuplicate(mnemonicHash)) {
+        toast.error("Wallet already exists", "A wallet with this seed phrase has already been imported");
+        return;
+      }
+
+      const success = await createWallet(trimmedMnemonic, newPassword, finalWalletName || undefined);
+      if (success) {
+        router.push("/dashboard");
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -188,6 +194,7 @@ function UnlockContent() {
       return;
     }
 
+    setIsSubmitting(true);
     try {
       const { importVaultFromFile, saveVault, addWalletMetadata } = await import("@/lib/storage/store");
       const { decrypt } = await import("@/lib/encryption/vault");
@@ -250,6 +257,8 @@ function UnlockContent() {
       }
     } catch {
       toast.error("Failed to import wallet", "Invalid file format");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -595,8 +604,8 @@ function UnlockContent() {
                       </div>
                     </div>
 
-                    <Button onClick={handleFileImport} disabled={isLoading} className="w-full">
-                      {isLoading ? (
+                    <Button onClick={handleFileImport} disabled={isSubmitting || isLoading} className="w-full">
+                      {isSubmitting || isLoading ? (
                         <>
                           <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                           Importing...
@@ -726,8 +735,8 @@ function UnlockContent() {
                       />
                     </div>
 
-                    <Button onClick={handleImportMnemonic} disabled={isLoading} className="w-full">
-                      {isLoading ? (
+                    <Button onClick={handleImportMnemonic} disabled={isSubmitting || isLoading} className="w-full">
+                      {isSubmitting || isLoading ? (
                         <>
                           <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                           Importing...

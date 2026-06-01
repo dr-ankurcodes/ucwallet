@@ -1,8 +1,10 @@
 import * as ed25519HDKey from 'ed25519-hd-key';
-import * as ed25519 from '@noble/ed25519';
 import { blake2b } from '@noble/hashes/blake2b';
 import { bech32 } from '@scure/base';
-import type { CoinRegistryEntry, Network, Transaction, TransactionResult } from '@/types';
+import { IotaClient } from '@iota/iota-sdk/client';
+import { Transaction } from '@iota/iota-sdk/transactions';
+import { Ed25519Keypair } from '@iota/iota-sdk/keypairs/ed25519';
+import type { CoinRegistryEntry, Network, Transaction as WalletTransaction, TransactionPage, TransactionResult, SendOptions } from '@/types';
 import { API_ENDPOINTS } from '@/constants';
 
 // Bech32 HRP for IOTA private keys (as used by the official IOTA SDK)
@@ -51,7 +53,9 @@ function getDerivationPath(index: number, _account?: number, _change?: number): 
 async function deriveAddress(seed: Uint8Array, path: string): Promise<string> {
   const seedHex = Buffer.from(seed).toString('hex');
   const { key: privateKey } = ed25519HDKey.derivePath(path, seedHex);
-  const publicKey = await ed25519.getPublicKeyAsync(privateKey);
+  // Derive keypair via the official IOTA SDK to guarantee address format compatibility
+  const keypair = Ed25519Keypair.fromSecretKey(privateKey);
+  const publicKey = keypair.getPublicKey().toRawBytes();
 
   // IOTA address is BLAKE2b-256 hash of the ed25519 public key
   const addressBytes = blake2b(publicKey, { dkLen: 32 });
@@ -141,15 +145,14 @@ async function getBalance(address: string, network: Network): Promise<string> {
 
     if (!response.ok) return '0';
 
-    const data = await response.json();
+    const data = await response.json() as { result?: Array<{ coinType: string; totalBalance: string }> };
     const balances = data.result || [];
 
     const iotaBalance = balances.find(
-      (b: { coinType: string }) => b.coinType === '0x2::iota::IOTA' || b.coinType === '0x1::iota::IOTA'
+      (b) => b.coinType === '0x2::iota::IOTA' || b.coinType === '0x1::iota::IOTA'
     );
 
     if (iotaBalance) {
-      // Use BigInt for safe integer parsing
       return fromNanos(iotaBalance.totalBalance || '0');
     }
 
@@ -161,12 +164,31 @@ async function getBalance(address: string, network: Network): Promise<string> {
 }
 
 /**
- * Get transactions for IOTA address using iotax_queryTransactionBlocks
+ * Safely parse a value as BigInt, returning BigInt(0) on failure.
  */
-async function getTransactions(address: string, network: Network): Promise<Transaction[]> {
+function safeBigInt(val: unknown): bigint {
   try {
-    const rpcUrl = rpcUrls[network];
+    return BigInt(String(val ?? '0'));
+  } catch {
+    return BigInt(0);
+  }
+}
 
+/**
+ * Fetch a page of transaction blocks using a single filter.
+ * cursor = RPC nextCursor string from the previous page (null for first page).
+ * descending_order = true so newest transactions come first, making cursor-based
+ * pagination traverse towards older history on each subsequent call.
+ * Returns raw tx objects plus the RPC's nextCursor for the following page.
+ */
+async function fetchTxBlocks(
+  rpcUrl: string,
+  filter: Record<string, unknown>,
+  options: Record<string, boolean>,
+  limit: number,
+  cursor: string | null = null,
+): Promise<{ data: Record<string, unknown>[], nextCursor: string | null }> {
+  try {
     const response = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -174,245 +196,273 @@ async function getTransactions(address: string, network: Network): Promise<Trans
         jsonrpc: '2.0',
         id: 1,
         method: 'iotax_queryTransactionBlocks',
-        params: [
-          {
-            filter: {
-              FromOrTo: {
-                from: address,
-                to: address,
-              },
-            },
-            options: {
-              showEffects: true,
-              showInput: true,
-            },
-          },
-          null,
-          50,
-          false,
-        ],
+        params: [{ filter, options }, cursor, limit, true], // true = descending (newest first)
       }),
     });
-
-    if (!response.ok) return [];
-
+    if (!response.ok) return { data: [], nextCursor: null };
     const data = await response.json();
-    const txs = data.result?.data || [];
-
-    return txs.map((tx: Record<string, unknown>) => {
-      const effects = tx.effects as Record<string, unknown> | undefined;
-      const transaction = tx.transaction as Record<string, unknown> | undefined;
-      const txData = transaction?.data as Record<string, unknown> | undefined;
-      const status = effects?.status as Record<string, unknown> | undefined;
-
-      const from = (txData?.sender as string) || address;
-      let to = '';
-      let amount = '0';
-
-      const events = effects?.events as Array<Record<string, unknown>> | undefined;
-      if (events && events.length > 0) {
-        const transferEvent = events.find((e) => {
-          const eventType = e.type as string | undefined;
-          return eventType?.includes('Transfer');
-        });
-        if (transferEvent) {
-          to = (transferEvent.recipient as string) || '';
-          amount = (transferEvent.amount as string) || '0';
-        }
-      }
-
-      return {
-        id: tx.digest as string,
-        coinType: 'IOTA' as const,
-        from,
-        to,
-        amount: fromNanos(amount),
-        fee: fromNanos(String((effects?.gasUsed as Record<string, unknown>)?.computationCost || '0')),
-        timestamp: (tx.timestampMs as number) || Date.now(),
-        hash: tx.digest as string,
-        status: status?.status === 'success' ? 'confirmed' : 'failed' as const,
-      };
-    });
-  } catch (error) {
-    console.error('Error fetching IOTA transactions:', error);
-    return [];
+    if (data.error) {
+      console.error('IOTA RPC error:', data.error);
+      return { data: [], nextCursor: null };
+    }
+    const resultData = (data.result?.data || []) as Record<string, unknown>[];
+    const nextCursor = data.result?.hasNextPage ? (data.result?.nextCursor ?? null) : null;
+    return { data: resultData, nextCursor };
+  } catch {
+    return { data: [], nextCursor: null };
   }
 }
 
 /**
- * Send IOTA transaction
- * IOTA Rebased uses similar transaction structure to Sui
- * Uses SLIP-0010 Ed25519 key derivation for signing with intent signing
+ * Map a raw IOTA transaction block object to our Transaction type.
+ */
+function mapIotaTx(tx: Record<string, unknown>, address: string): WalletTransaction {
+  const effects = tx.effects as Record<string, unknown> | undefined;
+  const transaction = tx.transaction as Record<string, unknown> | undefined;
+  const txData = transaction?.data as Record<string, unknown> | undefined;
+  const statusObj = effects?.status as Record<string, unknown> | undefined;
+
+  const sender = (txData?.sender as string) || address;
+
+  const balanceChanges =
+    (tx.balanceChanges as Array<Record<string, unknown>>) || [];
+  const iotaChanges = balanceChanges.filter((c) => {
+    const coinType = (c.coinType as string) || '';
+    return coinType.toLowerCase().includes('iota');
+  });
+
+  const recipientChange = iotaChanges.find((c) => {
+    const amt = safeBigInt(c.amount);
+    const ownerAddr =
+      ((c.owner as Record<string, unknown>)?.AddressOwner as string) || '';
+    return amt > BigInt(0) && ownerAddr.toLowerCase() !== sender.toLowerCase();
+  });
+
+  let to = '';
+  let amount = '0';
+
+  if (recipientChange) {
+    to =
+      ((recipientChange.owner as Record<string, unknown>)?.AddressOwner as string) || '';
+    const absAmt = safeBigInt(recipientChange.amount);
+    amount = fromNanos((absAmt < BigInt(0) ? -absAmt : absAmt).toString());
+  } else {
+    const anyPositive = iotaChanges.find((c) => safeBigInt(c.amount) > BigInt(0));
+    if (anyPositive) {
+      to = ((anyPositive.owner as Record<string, unknown>)?.AddressOwner as string) || '';
+      const absAmt = safeBigInt(anyPositive.amount);
+      amount = fromNanos((absAmt < BigInt(0) ? -absAmt : absAmt).toString());
+    }
+  }
+
+  const gasUsed = effects?.gasUsed as Record<string, unknown> | undefined;
+  const totalGas =
+    safeBigInt(gasUsed?.computationCost) +
+    safeBigInt(gasUsed?.storageCost) -
+    safeBigInt(gasUsed?.storageRebate);
+
+  return {
+    id: tx.digest as string,
+    coinType: 'IOTA' as const,
+    from: sender,
+    to,
+    amount,
+    fee: fromNanos((totalGas > BigInt(0) ? totalGas : BigInt(0)).toString()),
+    timestamp: Number(tx.timestampMs) || Date.now(),
+    hash: tx.digest as string,
+    status: statusObj?.status === 'success' ? 'confirmed' : 'failed' as const,
+  };
+}
+
+/**
+ * Get transactions for IOTA address.
+ * Queries FromAddress and ToAddress separately in parallel (FromOrToAddress is
+ * unsupported on public nodes), then merges and deduplicates by digest.
+ *
+ * cursor = JSON-serialised { from: string|null, to: string|null } holding the
+ * individual RPC cursors for each filter so they advance independently.
+ */
+async function getTransactions(
+  address: string,
+  network: Network,
+  cursor?: string,
+  onTransaction?: (tx: WalletTransaction) => void,
+): Promise<TransactionPage> {
+  try {
+    const rpcUrl = rpcUrls[network];
+    const options = {
+      showEffects: true,
+      showInput: true,
+      showBalanceChanges: true,
+    };
+
+    // Parse per-filter cursors from the combined cursor string
+    const parsedCursor = cursor
+      ? (JSON.parse(cursor) as { from: string | null; to: string | null })
+      : { from: null, to: null };
+
+    // Fetch sent and received transactions in parallel
+    const [fromResult, toResult] = await Promise.all([
+      fetchTxBlocks(rpcUrl, { FromAddress: address }, options, 25, parsedCursor.from),
+      fetchTxBlocks(rpcUrl, { ToAddress: address }, options, 25, parsedCursor.to),
+    ]);
+
+    // Merge and deduplicate by digest
+    const seen = new Set<string>();
+    const merged: Record<string, unknown>[] = [];
+    for (const tx of [...fromResult.data, ...toResult.data]) {
+      const digest = tx.digest as string;
+      if (digest && !seen.has(digest)) {
+        seen.add(digest);
+        merged.push(tx);
+      }
+    }
+
+    const transactions = merged.map((tx) => {
+      const mapped = mapIotaTx(tx, address);
+      onTransaction?.(mapped);
+      return mapped;
+    });
+
+    // Keep paginating as long as either filter still has more pages
+    const nextFromCursor = fromResult.nextCursor;
+    const nextToCursor = toResult.nextCursor;
+    const nextCursor = (nextFromCursor !== null || nextToCursor !== null)
+      ? JSON.stringify({ from: nextFromCursor, to: nextToCursor })
+      : null;
+
+    return { transactions, nextCursor };
+  } catch (error) {
+    console.error('Error fetching IOTA transactions:', error);
+    return { transactions: [], nextCursor: null };
+  }
+}
+
+/**
+ * Fetch every IOTA coin object owned by an address via paginated getCoins.
+ *
+ * The SDK's default gas-payment auto-resolution only collects enough coin
+ * objects to satisfy the gas budget — not the send amount. For wallets whose
+ * balance is fragmented across many small coin objects this causes two classes
+ * of failure:
+ *   • Normal send: gas coin doesn't cover split amount → InsufficientCoinBalance
+ *   • Intermittent: different RPC nodes return different object-version sets,
+ *     causing object-version-mismatch rejections on some attempts.
+ *
+ * Setting all coin objects as explicit gas payment via tx.setGasPayment() fixes
+ * both: the protocol merges every coin into the gas coin before execution, so
+ * tx.gas always holds the true full balance with consistent object versions.
+ */
+async function fetchAllCoinRefs(
+  client: IotaClient,
+  owner: string,
+): Promise<Array<{ objectId: string; version: string; digest: string }>> {
+  const refs: Array<{ objectId: string; version: string; digest: string }> = [];
+  let cursor: string | undefined = undefined;
+  do {
+    const page = await client.getCoins({
+      owner,
+      coinType: '0x2::iota::IOTA',
+      cursor,
+    });
+    for (const coin of page.data) {
+      refs.push({
+        objectId: coin.coinObjectId,
+        version: coin.version,
+        digest: coin.digest,
+      });
+    }
+    cursor = page.hasNextPage ? (page.nextCursor ?? undefined) : undefined;
+  } while (cursor !== undefined);
+  return refs;
+}
+
+/**
+ * Send IOTA transaction using the official @iota/iota-sdk.
+ *
+ * Both paths call fetchAllCoinRefs() and set them as explicit gas payment so
+ * that tx.gas always represents the sender's true full balance, regardless of
+ * how many coin objects the wallet holds.
+ *
+ * Normal send (options.sendAll !== true):
+ *   setGasPayment(allCoins) → splitCoins(gas, [amount]) → transferObjects([splitCoin], to)
+ *   Sender retains balance − amount − net_gas_fee.
+ *
+ * Send-all (options.sendAll === true):
+ *   setGasPayment(allCoins) → transferObjects([tx.gas], to)
+ *   The protocol settles fees against the gas coin during execution; the net
+ *   remainder is transferred to the recipient. Sender ends up with exactly 0.
  */
 async function sendTransaction(
   privateKey: string,
   to: string,
   amount: string,
-  network: Network
+  network: Network,
+  _options?: SendOptions
 ): Promise<TransactionResult> {
   try {
     const rpcUrl = rpcUrls[network];
     const privateKeyBytes = decodePrivateKey(privateKey);
-    const publicKey = await ed25519.getPublicKeyAsync(privateKeyBytes);
 
-    // Calculate sender address (BLAKE2b-256 of public key)
-    const addressBytes = blake2b(publicKey, { dkLen: 32 });
-    const fromAddress = '0x' + Buffer.from(addressBytes).toString('hex');
+    const keypair = Ed25519Keypair.fromSecretKey(privateKeyBytes);
+    const client = new IotaClient({ url: rpcUrl });
+    const senderAddress = keypair.getPublicKey().toIotaAddress();
 
-    // Get reference gas price
-    const gasResponse = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'iotax_getReferenceGasPrice',
-        params: [],
-      }),
+    // Fetch all coin objects before building — ensures tx.gas holds the full
+    // balance and object versions are consistent across all RPC calls in this
+    // transaction, eliminating both fragmentation and version-mismatch failures.
+    const allCoinRefs = await fetchAllCoinRefs(client, senderAddress);
+    if (allCoinRefs.length === 0) {
+      return { success: false, error: 'No coin objects found — balance may not yet be confirmed on-chain' };
+    }
+
+    const tx = new Transaction();
+    tx.setSender(senderAddress);
+    tx.setGasPayment(allCoinRefs);
+
+    if (_options?.sendAll) {
+      // Transfer the entire gas coin. Fees are settled against it during
+      // execution; the net remainder goes to the recipient. No dust left.
+      tx.transferObjects([tx.gas], to);
+    } else {
+      // Split the requested amount and transfer only that coin.
+      const [sendCoin] = tx.splitCoins(tx.gas, [BigInt(toNanos(amount))]);
+      tx.transferObjects([sendCoin], to);
+    }
+
+    const result = await client.signAndExecuteTransaction({
+      transaction: tx,
+      signer: keypair,
+      options: { showEffects: true },
     });
 
-    const gasData = await gasResponse.json();
-    // Gas price is fetched for potential future use in fee estimation
-    void gasData.result;
-
-    // Get coin objects for the sender
-    // IOTA uses object-based model - we need a specific coin object to spend
-    const coinsResponse = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'iotax_getCoins',
-        params: [
-          fromAddress,
-          '0x2::iota::IOTA', // coin type
-          null, // cursor
-          1, // limit - get first coin
-        ],
-      }),
-    });
-
-    const coinsData = await coinsResponse.json();
-    if (coinsData.error) {
-      throw new Error(coinsData.error.message || 'Failed to get coins');
-    }
-
-    const coins = coinsData.result?.data || [];
-    if (coins.length === 0) {
-      return {
-        success: false,
-        error: 'No IOTA coins found at this address. Please fund the address first.',
-      };
-    }
-
-    const coinObjectId = coins[0].coinObjectId;
-
-    // Use unsafe_transferIota for simple transfers
-    // Params: signer, iotaObjectId, gasBudget, recipient, amount
-    // Based on IOTA SDK: UnsafeTransferIotaParams
-    const txResponse = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'unsafe_transferIota',
-        params: [
-          fromAddress, // signer address
-          coinObjectId, // coin object to split/spend
-          '10000000', // gasBudget
-          to, // recipient address
-          toNanos(amount), // amount to transfer
-        ],
-      }),
-    });
-
-    const txData = await txResponse.json();
-
-    if (txData.error) {
-      throw new Error(txData.error.message || txData.error.code || 'Transaction creation failed');
-    }
-
-    const txBytes = txData.result?.txBytes;
-    if (!txBytes) {
-      throw new Error('Failed to create transaction');
-    }
-
-    // Sign the transaction using IOTA intent signing
-    // Intent = [Scope=0, Version=0, AppId=0] for TransactionData
-    // Signature = ed25519_sign(blake2b(intent || txBytes, 32), privateKey)
-    const txBytesBuffer = Buffer.from(txBytes, 'base64');
-    const intentMessage = new Uint8Array(3 + txBytesBuffer.length);
-    intentMessage[0] = 0; // Scope: TransactionData
-    intentMessage[1] = 0; // Version: V0
-    intentMessage[2] = 0; // AppId: Sui
-    intentMessage.set(txBytesBuffer, 3);
-
-    const digest = blake2b(intentMessage, { dkLen: 32 });
-    const signatureBytes = await ed25519.signAsync(digest, privateKeyBytes);
-
-    // Signature format: flag (0x00 for Ed25519) || signature (64 bytes) || publicKey (32 bytes)
-    const signatureWithFlag = new Uint8Array(1 + signatureBytes.length + publicKey.length);
-    signatureWithFlag[0] = 0x00;
-    signatureWithFlag.set(signatureBytes, 1);
-    signatureWithFlag.set(publicKey, 1 + signatureBytes.length);
-
-    const signatureBase64 = Buffer.from(signatureWithFlag).toString('base64');
-
-    // Execute the signed transaction
-    const execResponse = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'iota_executeTransactionBlock',
-        params: [
-          txBytes,
-          [signatureBase64],
-          { showEffects: true },
-        ],
-      }),
-    });
-
-    const execData = await execResponse.json();
-
-    if (execData.error) {
-      throw new Error(execData.error.message || execData.error.code || 'Transaction execution failed');
-    }
-
-    // Check transaction effects status - transaction can have a digest but still fail
-    const effects = execData.result?.effects;
-    const status = effects?.status?.status;
-    const txError = effects?.status?.error;
+    const status = result.effects?.status?.status;
+    const txError = result.effects?.status?.error;
 
     if (status === 'failure') {
-      throw new Error(txError || 'Transaction failed');
+      throw new Error(txError ?? 'Transaction executed but failed on-chain');
     }
 
-    return {
-      success: true,
-      hash: execData.result?.digest || '',
-    };
+    return { success: true, hash: result.digest };
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    let friendlyMessage = errorMessage;
-    if (errorMessage.includes('insufficient')) {
-      friendlyMessage = 'Insufficient balance for this transaction';
-    } else if (errorMessage.includes('InvalidGasObject')) {
-      friendlyMessage = 'Insufficient balance for gas fees';
-    } else if (errorMessage.includes('does not exist') || errorMessage.includes('Could not find')) {
-      friendlyMessage = 'Account not found on chain. Please fund the address first.';
-    } else if (errorMessage.includes('Invalid transaction')) {
-      friendlyMessage = 'Invalid transaction parameters';
-    } else if (errorMessage.length > 150) {
-      friendlyMessage = errorMessage.slice(0, 147) + '...';
+    const msg = error instanceof Error ? error.message : 'Unknown error';
+    let friendly = msg;
+
+    if (msg.includes('InsufficientCoinBalance') || msg.includes('InvalidGasObject')) {
+      friendly = 'Insufficient balance to cover gas fees — add more IOTA to this address';
+    } else if (msg.includes('insufficient') || msg.includes('Insufficient')) {
+      friendly = 'Insufficient balance for this transaction (including gas fees)';
+    } else if (msg.includes('does not exist') || msg.includes('Could not find') || msg.includes('ObjectNotFound')) {
+      friendly = 'Account not found on chain — please fund this address first';
+    } else if (msg.includes('Invalid transaction') || msg.includes('InvalidTransactionData')) {
+      friendly = 'Invalid transaction parameters';
+    } else if (msg.includes('failed on-chain')) {
+      friendly = msg;
+    } else if (msg.length > 150) {
+      friendly = msg.slice(0, 147) + '...';
     }
-    return {
-      success: false,
-      error: friendlyMessage,
-    };
+
+    return { success: false, error: friendly };
   }
 }
 
@@ -423,6 +473,25 @@ function getExplorerUrl(hash: string, network: Network): string {
   const baseUrl = 'https://explorer.iota.org';
   const networkParam = network === 'mainnet' ? '' : '?network=testnet';
   return `${baseUrl}/tx/${hash}${networkParam}`;
+}
+
+/**
+ * Estimate the gas fee for a plain IOTA transfer (5 000 gas units) in IOTA units.
+ * Uses the IotaClient SDK to get the reference gas price — this abstracts the
+ * correct RPC method name for the current network version.
+ *
+ * Used only for the UI near-max warning threshold — a rough estimate is fine here.
+ *
+ * Returns null when the RPC call fails.
+ */
+export async function estimateIotaFee(network: Network): Promise<string | null> {
+  try {
+    const client = new IotaClient({ url: rpcUrls[network] });
+    const refGasPrice = await client.getReferenceGasPrice();
+    return fromNanos((BigInt(refGasPrice) * BigInt(5_000)).toString());
+  } catch {
+    return null;
+  }
 }
 
 export const iotaCoin: CoinRegistryEntry = {

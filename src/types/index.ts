@@ -62,6 +62,13 @@ export interface WalletMetadata {
   lastAccessed?: number;
 }
 
+// Paginated transaction result returned by every coin's getTransactions()
+export interface TransactionPage {
+  transactions: Transaction[];
+  /** Opaque cursor for the next page; null means no more pages. */
+  nextCursor: string | null;
+}
+
 // Transaction structure
 export interface Transaction {
   id: string;
@@ -125,6 +132,20 @@ export interface TransactionResult {
   error?: string;
 }
 
+// Options passed to sendTransaction for every coin.
+// feePriority is only meaningful for BTC (maps to block-target fee rate).
+// memo is supported by BTC (OP_RETURN), ETH (tx.data), and SOL (Memo program);
+// IOTA does not support native memos in Move-based transfers.
+export type FeePriority = 'slow' | 'normal' | 'fast';
+
+export interface SendOptions {
+  memo?: string;
+  feePriority?: FeePriority;
+  /** IOTA only: when true, transfer the entire gas coin object so the sender
+   *  ends up with exactly 0 (no dust). The amount parameter is ignored. */
+  sendAll?: boolean;
+}
+
 // API response types
 export interface ApiResponse<T> {
   data?: T;
@@ -142,7 +163,12 @@ export interface CoinRegistryEntry {
   derivePrivateKey: (seed: Uint8Array, path: string, network?: Network) => Promise<string>;
   validateAddress: (address: string) => boolean;
   getBalance: (address: string, network: Network) => Promise<string>;
-  getTransactions: (address: string, network: Network) => Promise<Transaction[]>;
-  sendTransaction: (privateKey: string, to: string, amount: string, network: Network) => Promise<TransactionResult>;
+  getTransactions: (
+    address: string,
+    network: Network,
+    cursor?: string,
+    onTransaction?: (tx: Transaction) => void,
+  ) => Promise<TransactionPage>;
+  sendTransaction: (privateKey: string, to: string, amount: string, network: Network, options?: SendOptions) => Promise<TransactionResult>;
   getExplorerUrl: (hash: string, network: Network) => string;
 }

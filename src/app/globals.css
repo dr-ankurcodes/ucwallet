@@ -10,6 +10,9 @@
   --text-muted: #a1a1aa;
   --border-color: #e4e4e7;
   --border-focus: #3b82f6;
+  --accent: #3b82f6;
+  --accent-subtle: rgba(59, 130, 246, 0.08);
+  --border: var(--border-color);
   --accent-bg: #f4f4f5;
   --accent-hover: #e4e4e7;
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -29,6 +32,9 @@
   --text-muted: #71717a;
   --border-color: #2a2a2e;
   --border-focus: #5b9cf6;
+  --accent: #5b9cf6;
+  --accent-subtle: rgba(91, 156, 246, 0.12);
+  --border: var(--border-color);
   --accent-bg: #242427;
   --accent-hover: #2e2e32;
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.12);
@@ -127,6 +133,17 @@ select:focus {
 .dark .text-zinc-500.dark\:hover\:text-white:hover,
 .dark a:hover .text-zinc-400 {
   color: #a1a1aa !important;
+}
+
+/* Hide number input spinners — prevents accidental value changes on scroll */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
 }
 
 /* Textarea styling - no outline */

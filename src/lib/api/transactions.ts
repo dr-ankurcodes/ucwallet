@@ -1,21 +1,26 @@
-import type { CoinType, Network, Transaction } from '@/types';
+import type { CoinType, Network, Transaction, TransactionPage } from '@/types';
 import { getCoin } from '@/lib/crypto/coin-registry';
 import { COIN_CONFIGS } from '@/constants';
 
 /**
- * Get transactions for an address
+ * Get transactions for an address.
+ * cursor = opaque string from a previous TransactionPage.nextCursor (coin-specific format).
+ * onTransaction = optional callback fired as each transaction resolves; enables
+ *   progressive rendering for coins that fetch transactions serially (e.g. Solana).
  */
 export async function getTransactions(
   address: string,
   coinType: CoinType,
-  network: Network
-): Promise<Transaction[]> {
+  network: Network,
+  cursor?: string,
+  onTransaction?: (tx: Transaction) => void,
+): Promise<TransactionPage> {
   try {
     const coin = getCoin(coinType);
-    return await coin.getTransactions(address, network);
+    return await coin.getTransactions(address, network, cursor, onTransaction);
   } catch (error) {
     console.error(`Error fetching transactions for ${coinType}:`, error);
-    return [];
+    return { transactions: [], nextCursor: null };
   }
 }
 

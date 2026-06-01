@@ -46,7 +46,14 @@ function useAutoBalanceRefresh() {
         intervalRef.current = null;
       }
     };
-  }, [isUnlocked, activeProfile, refreshBalances]);
+  // Use activeProfile?.id (a stable string) instead of activeProfile (an object
+  // reference). syncVaultFromStorage on window focus always produces a new
+  // activeProfile object even when nothing changed, which would cause this effect
+  // to re-run — killing and restarting the 30-second interval on every focus.
+  // We only want to restart when the profile truly switches (different ID) or
+  // the wallet locks/unlocks.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isUnlocked, activeProfile?.id, refreshBalances]);
 }
 
 export function ProtectedRoute({ children }: ProtectedRouteProps) {

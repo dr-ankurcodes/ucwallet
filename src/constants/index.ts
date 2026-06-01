@@ -19,8 +19,8 @@ export const COIN_CONFIGS: Record<CoinType, CoinConfig> = {
     decimals: 8,
     derivationPath: DERIVATION_PATHS.BTC,
     icon: '/icons/bitcoin.svg',
-    explorerUrl: 'https://blockstream.info',
-    testnetExplorerUrl: 'https://blockstream.info/testnet',
+    explorerUrl: 'https://www.blockchain.com/btc',
+    testnetExplorerUrl: 'https://www.blockchain.com/btc-testnet',
   },
   ETH: {
     symbol: 'ETH',
@@ -61,11 +61,23 @@ export const API_ENDPOINTS = {
   ETH_MAINNET_RPC: 'https://ethereum.publicnode.com',
   ETH_SEPOLIA_RPC: 'https://ethereum-sepolia.publicnode.com',
 
-  // Solana APIs (primary and fallback)
+  // Solana APIs — send/balance (speed-optimised)
   SOL_MAINNET_RPC: 'https://solana.publicnode.com',
   SOL_DEVNET_RPC: 'https://solana-devnet.publicnode.com',
   SOL_MAINNET_RPC_FALLBACK: 'https://api.mainnet-beta.solana.com',
   SOL_DEVNET_RPC_FALLBACK: 'https://api.devnet.solana.com',
+
+  // Solana APIs — transaction history (archival-first, full history since genesis)
+  // publicnode.com has a shallow rolling window (~10-20 sigs) so it is listed
+  // last here; the official Foundation node and Ankr both hold full history.
+  SOL_MAINNET_HISTORY_RPCS: [
+    'https://api.mainnet-beta.solana.com',
+    'https://solana.publicnode.com',
+  ],
+  SOL_DEVNET_HISTORY_RPCS: [
+    'https://api.devnet.solana.com',
+    'https://solana-devnet.publicnode.com',
+  ],
 
   // IOTA APIs (using iota_ prefix methods)
   IOTA_MAINNET_RPC: 'https://api.mainnet.iota.cafe',

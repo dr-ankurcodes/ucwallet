@@ -11,10 +11,9 @@ import { Button } from "@/components/ui/button";
 import { useWalletStore } from "@/store/wallet";
 import { truncateAddress, formatBalance } from "@/lib/utils";
 import type { Account } from "@/types";
-import { COIN_CONFIGS } from "@/constants";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import Image from "next/image";
+import { CoinIcon } from "@/components/wallet/coin-icon";
 
 function ReceiveContent() {
   const searchParams = useSearchParams();
@@ -70,12 +69,7 @@ function ReceiveContent() {
                       }}
                     >
                       <div className="relative h-8 w-8">
-                        <Image
-                          src={COIN_CONFIGS[selectedAccount.coinType].icon}
-                          alt={selectedAccount.coinType}
-                          fill
-                          className={`object-contain ${selectedAccount.coinType === 'IOTA' ? 'iota-icon' : ''}`}
-                        />
+                        <CoinIcon coinType={selectedAccount.coinType} />
                       </div>
                       <div className="flex-1">
                         <p className="font-medium" style={{ color: 'var(--text-primary)' }}>{selectedAccount.alias}</p>
@@ -112,12 +106,7 @@ function ReceiveContent() {
                         onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)'}
                       >
                         <div className="relative h-8 w-8">
-                          <Image
-                            src={COIN_CONFIGS[account.coinType].icon}
-                            alt={account.coinType}
-                            fill
-                            className={`object-contain ${account.coinType === 'IOTA' ? 'iota-icon' : ''}`}
-                          />
+                          <CoinIcon coinType={account.coinType} />
                         </div>
                         <div className="flex-1">
                           <p className="font-medium" style={{ color: 'var(--text-primary)' }}>{account.alias}</p>

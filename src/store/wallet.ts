@@ -17,6 +17,7 @@ import {
   getLastActive,
 } from '@/lib/storage/store';
 import { getBalance } from '@/lib/api/balance';
+import { fetchPrices } from '@/lib/api/price';
 import { getCoin } from '@/lib/crypto/coin-registry';
 import { mnemonicToSeed } from '@/lib/crypto/mnemonic';
 import { generateId } from '@/lib/utils';
@@ -214,6 +215,10 @@ interface WalletState {
   // Cleared on page close/refresh, requiring re-authentication
   sessionPassword: string | null;
 
+  // Dashboard UI state — persists across in-app navigation, resets on page refresh
+  dashboardCoinFilter: CoinType | 'all';
+  setDashboardCoinFilter: (filter: CoinType | 'all') => void;
+
   // Actions
   unlock: (walletId: string, password: string) => Promise<boolean>;
   lock: () => void;
@@ -289,6 +294,9 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   lastActivity: Date.now(),
   autoLockTimer: null,
   sessionPassword: null,
+  dashboardCoinFilter: 'all',
+
+  setDashboardCoinFilter: (filter) => set({ dashboardCoinFilter: filter }),
 
   hasVault: () => vaultExists(),
 
@@ -998,32 +1006,34 @@ export const useWalletStore = create<WalletState>((set, get) => ({
 
       try {
         const network = activeProfile.settings.network;
+        const currency = activeProfile.settings.currency;
 
-        // Fetch all balances in parallel for better performance
-        const balancePromises = activeProfile.accounts.map(async (account) => {
-          try {
-            const balanceResponse = await getBalance(
-              account.address,
-              account.coinType,
-              network
-            );
-            return { accountId: account.id, ...balanceResponse };
-          } catch (error) {
-            console.error(`Error refreshing balance for ${account.coinType}:`, error);
-            return null;
-          }
-        });
+        // Fetch balances and prices in parallel
+        const [results, priceData] = await Promise.all([
+          Promise.all(
+            activeProfile.accounts.map(async (account) => {
+              try {
+                const balanceResponse = await getBalance(
+                  account.address,
+                  account.coinType,
+                  network
+                );
+                return { accountId: account.id, coinType: account.coinType, ...balanceResponse };
+              } catch (error) {
+                console.error(`Error refreshing balance for ${account.coinType}:`, error);
+                return null;
+              }
+            })
+          ),
+          fetchPrices(currency),
+        ]);
 
-        const results = await Promise.all(balancePromises);
-
-        // Update balances after all fetches complete
+        // Update balances with computed USD values
         for (const result of results) {
           if (result) {
-            get().updateAccountBalance(
-              result.accountId,
-              result.balance,
-              result.usdValue
-            );
+            const price = priceData[result.coinType]?.usd || 0;
+            const usdValue = parseFloat(result.balance) * price;
+            get().updateAccountBalance(result.accountId, result.balance, usdValue);
           }
         }
       } finally {
@@ -1178,20 +1188,82 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   },
 
   syncVaultFromStorage: async () => {
-    const { walletId, activeProfile, sessionPassword } = get();
+    const { walletId, activeProfile, vault: inMemoryVault, sessionPassword } = get();
     if (!walletId || !activeProfile || !sessionPassword) return;
 
     try {
       // Reload the vault from storage using in-memory password
-      const vault = await loadAndDecryptVault(walletId, sessionPassword);
-      if (!vault) return;
+      const storedVault = await loadAndDecryptVault(walletId, sessionPassword);
+      if (!storedVault) return;
+
+      // Compute a structural fingerprint of a vault — covers only fields that can
+      // change via cross-tab edits (accounts, settings, profile names, active profile).
+      // Ephemeral balance fields (balance, usdValue, lastBalanceUpdate) are excluded
+      // because they are never written to localStorage.
+      const structuralFingerprint = (vault: VaultData): string =>
+        JSON.stringify({
+          activeProfileId: vault.activeProfileId,
+          profiles: vault.profiles.map(p => ({
+            id: p.id,
+            name: p.name,
+            settings: p.settings,
+            accounts: p.accounts.map(({ id, coinType, address, alias, derivationPath, derivationIndex, hidden }) =>
+              ({ id, coinType, address, alias, derivationPath, derivationIndex, hidden })
+            ),
+          })),
+        });
+
+      // If the stored vault is structurally identical to what is already in memory,
+      // there is nothing to sync — skip the set() call entirely. This prevents
+      // spurious React re-renders on window focus that would otherwise cause:
+      //   • SVG coin icons to be re-requested by the browser
+      //   • the history page to re-fetch transactions (selectedAccount ref changes)
+      //   • the balance refresh interval to be torn down and restarted
+      if (inMemoryVault && structuralFingerprint(storedVault) === structuralFingerprint(inMemoryVault)) {
+        return;
+      }
+
+      // Build a map of in-memory balance data keyed by account ID.
+      // Balances are never persisted to localStorage (they're fetched from live APIs),
+      // so we must re-apply them after reloading the vault from storage to avoid
+      // wiping freshly-fetched balances on window focus / cross-tab sync.
+      const balanceMap = new Map<string, {
+        balance?: string;
+        usdValue?: number;
+        lastBalanceUpdate?: number;
+      }>();
+      if (inMemoryVault) {
+        for (const profile of inMemoryVault.profiles) {
+          for (const account of profile.accounts) {
+            if (account.lastBalanceUpdate !== undefined) {
+              balanceMap.set(account.id, {
+                balance: account.balance,
+                usdValue: account.usdValue,
+                lastBalanceUpdate: account.lastBalanceUpdate,
+              });
+            }
+          }
+        }
+      }
+
+      // Merge balance data back into the freshly loaded vault
+      const mergedVault: VaultData = {
+        ...storedVault,
+        profiles: storedVault.profiles.map(profile => ({
+          ...profile,
+          accounts: profile.accounts.map(account => {
+            const cached = balanceMap.get(account.id);
+            return cached ? { ...account, ...cached } : account;
+          }),
+        })),
+      };
 
       // Find the active profile
       const currentProfileId = activeProfile.id;
-      const updatedProfile = vault.profiles.find(p => p.id === currentProfileId) || vault.profiles[0];
+      const updatedProfile = mergedVault.profiles.find(p => p.id === currentProfileId) || mergedVault.profiles[0];
 
       set({
-        vault,
+        vault: mergedVault,
         activeProfile: updatedProfile,
       });
     } catch (error) {

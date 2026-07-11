@@ -31,6 +31,13 @@ export interface BtcFeeEstimates {
 
 const ECPair = ECPairFactory(ecc);
 
+// bitcoinjs-lib v6 makes ECC an optional dependency. Taproot (P2TR / bech32m,
+// witness v1) addresses embed an x-only public key that must be validated as a
+// curve point, so both address validation and building their output script
+// require an ECC backend. Without this call, toOutputScript throws
+// "No ECC Library provided" for any bc1p... address.
+bitcoin.initEccLib(ecc);
+
 // Bitcoin network configurations
 const networks = {
   mainnet: bitcoin.networks.bitcoin,
@@ -275,6 +282,25 @@ async function derivePrivateKey(seed: Uint8Array, path: string, network: Network
 
   // WIF format is the standard for importing Bitcoin private keys
   return keyPair.toWIF();
+}
+
+/**
+ * Return the SegWit witness version of a bech32/bech32m address, or null for
+ * non-SegWit (legacy base58) addresses that don't have a witness version.
+ *
+ *   v0  → bc1q… (P2WPKH / P2WSH)
+ *   v1  → bc1p… (P2TR / Taproot)
+ *   v2+ → future SegWit versions with no defined spending rules yet
+ *
+ * Used by the UI to warn before sending to unknown future witness versions,
+ * where funds could become unspendable.
+ */
+export function getBtcWitnessVersion(address: string): number | null {
+  try {
+    return bitcoin.address.fromBech32(address).version;
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -15,7 +15,7 @@ import { getCoin } from "@/lib/crypto/coin-registry";
 import { mnemonicToSeed } from "@/lib/crypto/mnemonic";
 import { truncateAddress, formatBalance, formatFiat, getConciseError, isAmountGreater } from "@/lib/utils";
 import { CURRENCY_SYMBOLS } from "@/constants";
-import { estimateBtcFee, estimateBtcMaxSendable } from "@/lib/crypto/coins/bitcoin";
+import { estimateBtcFee, estimateBtcMaxSendable, getBtcWitnessVersion } from "@/lib/crypto/coins/bitcoin";
 import type { BtcFeeEstimates } from "@/lib/crypto/coins/bitcoin";
 import { estimateEthFee } from "@/lib/crypto/coins/ethereum";
 import { estimateSolFee } from "@/lib/crypto/coins/solana";
@@ -266,6 +266,29 @@ function SendContent() {
     if (memoTooLong)                { toast.error("Memo exceeds 80-byte OP_RETURN limit"); return; }
 
     const coin = getCoin(selectedAccount.coinType);
+
+    // Warn before sending to an unknown future SegWit version (witness v2+).
+    // v0 (bc1q) and v1 (bc1p Taproot) have defined spending rules; anything
+    // higher has no defined spending semantics under current consensus — such
+    // outputs are effectively anyone-can-spend and may be unrecoverable. A
+    // confirmed send does NOT prove spendability, so we must not imply that a
+    // small test transaction makes it safe.
+    if (isBTC) {
+      const witnessVersion = getBtcWitnessVersion(toAddress.trim());
+      if (witnessVersion !== null && witnessVersion >= 2) {
+        const proceed = window.confirm(
+          `This is a future SegWit version (v${witnessVersion}) address.\n\n` +
+          `Under current Bitcoin rules this version has no defined spending ` +
+          `semantics — coins sent here go to an output that may be unspendable ` +
+          `or claimable by anyone, risking PERMANENT LOSS.\n\n` +
+          `Warning: a confirmed transaction does NOT prove the funds are ` +
+          `recoverable. The only real test is having the recipient spend a ` +
+          `small amount back out first.\n\n` +
+          `Proceed anyway?`
+        );
+        if (!proceed) return;
+      }
+    }
 
     setIsLoading(true);
     try {

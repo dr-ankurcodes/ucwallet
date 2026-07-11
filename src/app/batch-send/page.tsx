@@ -20,7 +20,7 @@ import {
   isAmountGreater,
 } from "@/lib/utils";
 import { COIN_TYPES, CURRENCY_SYMBOLS } from "@/constants";
-import { estimateBtcFeeRates, estimateBtcMaxSendable } from "@/lib/crypto/coins/bitcoin";
+import { estimateBtcFeeRates, estimateBtcMaxSendable, getBtcWitnessVersion } from "@/lib/crypto/coins/bitcoin";
 import type { BtcFeeEstimates } from "@/lib/crypto/coins/bitcoin";
 import { estimateEthFee } from "@/lib/crypto/coins/ethereum";
 import { estimateSolFee } from "@/lib/crypto/coins/solana";
@@ -504,6 +504,31 @@ function BatchSendContent() {
 
   const startSweep = () => {
     if (selectedRows.length === 0) return;
+
+    // Pre-flight: warn once before the batch starts if the shared destination is
+    // an unknown future SegWit version (witness v2+). v0 (bc1q) and v1 (bc1p
+    // Taproot) have defined spending rules; higher versions have no defined
+    // spending semantics under current consensus — such outputs are effectively
+    // anyone-can-spend and may be unrecoverable. A confirmed send does NOT prove
+    // spendability, so we must not imply a small test transaction makes it safe.
+    if (isBTC) {
+      const witnessVersion = getBtcWitnessVersion(destination.trim());
+      if (witnessVersion !== null && witnessVersion >= 2) {
+        const proceed = window.confirm(
+          `The destination is a future SegWit version (v${witnessVersion}) address.\n\n` +
+          `Under current Bitcoin rules this version has no defined spending ` +
+          `semantics — coins swept here go to an output that may be unspendable ` +
+          `or claimable by anyone, risking PERMANENT LOSS of every swept ` +
+          `account's balance.\n\n` +
+          `Warning: a confirmed transaction does NOT prove the funds are ` +
+          `recoverable. The only real test is having the recipient spend a ` +
+          `small amount back out first.\n\n` +
+          `Proceed with the batch anyway?`
+        );
+        if (!proceed) return;
+      }
+    }
+
     const initialResults: SweepResult[] = selectedRows.map(r => ({
       accountId: r.account.id,
       alias: r.account.alias,

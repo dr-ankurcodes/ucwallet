@@ -356,8 +356,8 @@ async function getTransactions(
 async function fetchAllCoinRefs(
   client: IotaClient,
   owner: string,
-): Promise<Array<{ objectId: string; version: string; digest: string }>> {
-  const refs: Array<{ objectId: string; version: string; digest: string }> = [];
+): Promise<CoinRef[]> {
+  const refs: CoinRef[] = [];
   let cursor: string | undefined = undefined;
   do {
     const page = await client.getCoins({
@@ -377,19 +377,108 @@ async function fetchAllCoinRefs(
   return refs;
 }
 
+type CoinRef = { objectId: string; version: string; digest: string };
+
+/**
+ * Protocol / programmable-transaction limits, with safety headroom.
+ *
+ * IOTA (a Sui fork) rejects a transaction whose gas payment lists more than 256
+ * coin objects ("maximum number of gas payment objects is 256"). Regular object
+ * inputs have a much higher ceiling (~2048), and a single command's argument
+ * list is capped (~512). We therefore cap gas payment at 256 and fold any
+ * remaining coins into the gas coin via chunked mergeCoins commands.
+ */
+const MAX_GAS_PAYMENT_COINS = 200;    // kept safely below the hard 256 gas-payment cap (boundary margin)
+const MAX_MERGE_COINS_PER_TX = 1500;  // extra coins merged as inputs per tx (input-object limit ~2048)
+const MERGE_ARGS_CHUNK = 500;         // source coins per mergeCoins command (argument limit ~512)
+
+/**
+ * Split coin refs into the gas-payment set and the overflow set that must be
+ * folded into the gas coin via mergeCoins as regular object inputs. The
+ * gas-payment set is kept below the 256-object protocol cap (with margin); the
+ * chosen coins are smashed into a single gas coin whose value covers the fee.
+ */
+function planCoinUsage(refs: CoinRef[]): { gasPayment: CoinRef[]; toMerge: CoinRef[] } {
+  return {
+    gasPayment: refs.slice(0, MAX_GAS_PAYMENT_COINS),
+    toMerge: refs.slice(MAX_GAS_PAYMENT_COINS),
+  };
+}
+
+/**
+ * Append mergeCoins commands that fold `toMerge` coins into the gas coin.
+ * Chunked to stay under the per-command argument limit. After these commands
+ * run, tx.gas holds the combined balance of the gas-payment coins plus every
+ * merged coin — i.e. the address's full balance.
+ */
+function addMergeCommands(tx: Transaction, toMerge: CoinRef[]): void {
+  for (let i = 0; i < toMerge.length; i += MERGE_ARGS_CHUNK) {
+    const chunk = toMerge.slice(i, i + MERGE_ARGS_CHUNK);
+    tx.mergeCoins(tx.gas, chunk.map((ref) => tx.objectRef(ref)));
+  }
+}
+
+/**
+ * Consolidate a badly-fragmented address so its coin objects fit within a
+ * single transaction.
+ *
+ * An address that received many small payments can hold thousands of coin
+ * objects — more than one transaction can reference (gas payment <=256, object
+ * inputs ~2048). Each round smashes up to (MAX_GAS_PAYMENT_COINS +
+ * MAX_MERGE_COINS_PER_TX) coins into a single coin, then re-fetches fresh
+ * object versions. Loops until the remaining coin count fits in one tx.
+ *
+ * No-ops (returns the input unchanged) for the common case where the address
+ * already holds few enough coins.
+ */
+async function consolidateCoins(
+  client: IotaClient,
+  keypair: Ed25519Keypair,
+  senderAddress: string,
+  refs: CoinRef[],
+): Promise<CoinRef[]> {
+  const perTx = MAX_GAS_PAYMENT_COINS + MAX_MERGE_COINS_PER_TX;
+  let current = refs;
+  while (current.length > perTx) {
+    const batch = current.slice(0, perTx);
+    const { gasPayment, toMerge } = planCoinUsage(batch);
+
+    const tx = new Transaction();
+    tx.setSender(senderAddress);
+    tx.setGasPayment(gasPayment);
+    addMergeCommands(tx, toMerge);
+
+    const result = await client.signAndExecuteTransaction({
+      transaction: tx,
+      signer: keypair,
+      options: { showEffects: true },
+    });
+    if (result.effects?.status?.status === 'failure') {
+      throw new Error(result.effects.status.error ?? 'Coin consolidation failed');
+    }
+
+    // Wait for finality so the next fetch returns consistent, up-to-date versions.
+    await client.waitForTransaction({ digest: result.digest });
+    current = await fetchAllCoinRefs(client, senderAddress);
+  }
+  return current;
+}
+
 /**
  * Send IOTA transaction using the official @iota/iota-sdk.
  *
- * Both paths call fetchAllCoinRefs() and set them as explicit gas payment so
- * that tx.gas always represents the sender's true full balance, regardless of
- * how many coin objects the wallet holds.
+ * The gas payment is capped at 256 coin objects (a hard protocol limit). Any
+ * coins beyond that cap are folded into the gas coin via mergeCoins as regular
+ * object inputs, so tx.gas always represents the sender's true full balance
+ * regardless of how many coin objects the wallet holds. Extremely fragmented
+ * addresses (more coins than a single tx can reference) are consolidated first.
  *
  * Normal send (options.sendAll !== true):
- *   setGasPayment(allCoins) → splitCoins(gas, [amount]) → transferObjects([splitCoin], to)
+ *   setGasPayment(<=256) → mergeCoins(gas, overflow) → splitCoins(gas, [amount]) → transferObjects([splitCoin], to)
  *   Sender retains balance − amount − net_gas_fee.
  *
  * Send-all (options.sendAll === true):
- *   setGasPayment(allCoins) → transferObjects([tx.gas], to)
+ *   setGasPayment(<=256) → mergeCoins(gas, overflow) → transferObjects([tx.gas], to)
  *   The protocol settles fees against the gas coin during execution; the net
  *   remainder is transferred to the recipient. Sender ends up with exactly 0.
  */
@@ -408,17 +497,27 @@ async function sendTransaction(
     const client = new IotaClient({ url: rpcUrl });
     const senderAddress = keypair.getPublicKey().toIotaAddress();
 
-    // Fetch all coin objects before building — ensures tx.gas holds the full
-    // balance and object versions are consistent across all RPC calls in this
-    // transaction, eliminating both fragmentation and version-mismatch failures.
-    const allCoinRefs = await fetchAllCoinRefs(client, senderAddress);
-    if (allCoinRefs.length === 0) {
+    // Fetch all coin objects before building. The gas payment is capped at 256
+    // objects (a hard protocol limit); any coins beyond that are folded into the
+    // gas coin via mergeCoins so tx.gas holds the full balance with consistent
+    // object versions, eliminating fragmentation and version-mismatch failures.
+    const initialRefs = await fetchAllCoinRefs(client, senderAddress);
+    if (initialRefs.length === 0) {
       return { success: false, error: 'No coin objects found — balance may not yet be confirmed on-chain' };
     }
 
+    // Consolidate first if the address is fragmented beyond what one tx can hold.
+    const allCoinRefs = await consolidateCoins(client, keypair, senderAddress, initialRefs);
+
+    const { gasPayment, toMerge } = planCoinUsage(allCoinRefs);
+
     const tx = new Transaction();
     tx.setSender(senderAddress);
-    tx.setGasPayment(allCoinRefs);
+    tx.setGasPayment(gasPayment);
+    // Fold coins beyond the 256 gas-payment cap into the gas coin.
+    if (toMerge.length > 0) {
+      addMergeCommands(tx, toMerge);
+    }
 
     if (_options?.sendAll) {
       // Transfer the entire gas coin. Fees are settled against it during

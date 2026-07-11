@@ -53,6 +53,8 @@ Visit [https://ucwallet.vercel.app](https://ucwallet.vercel.app) to try it out.
 | Solana | SOL | `m/44'/501'/n'/0'` | Supported |
 | IOTA | IOTA | `m/44'/4218'/n'/0'/0'` (SLIP-0010 Ed25519) | Supported |
 
+> Bitcoin sends support legacy (`1…`), Native SegWit (`bc1q…`), and Taproot (`bc1p…`) recipient addresses. Sending to future SegWit versions (`bc1z…` and higher) is gated behind an explicit loss-of-funds warning.
+
 ## Security Model
 
 UCWallet's security is built on these principles:
